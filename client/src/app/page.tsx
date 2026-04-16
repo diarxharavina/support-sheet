@@ -1,9 +1,15 @@
 "use client";
 
+import type { ChangeEvent, FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import styles from "./page.module.css";
 
-const MOCK_RESULTS = [
+type MockResult = {
+  label: string;
+  body: string;
+};
+
+const MOCK_RESULTS: MockResult[] = [
   {
     label: "Mock result 1",
     body: "Quick placeholder reply preview with a short bit of supporting context.",
@@ -110,7 +116,9 @@ export default function Home() {
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [showCopyToast, setShowCopyToast] = useState(false);
-  const copyToastTimeoutRef = useRef(null);
+  const copyToastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
 
   useEffect(() => {
     return () => {
@@ -120,7 +128,7 @@ export default function Home() {
     };
   }, []);
 
-  function handleChange(event) {
+  function handleChange(event: ChangeEvent<HTMLInputElement>) {
     const nextQuery = event.target.value;
     setQuery(nextQuery);
 
@@ -129,7 +137,7 @@ export default function Home() {
     }
   }
 
-  function handleSubmit(event) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmedQuery = query.trim();
     setSubmittedQuery(trimmedQuery);
@@ -148,7 +156,7 @@ export default function Home() {
     }, 1600);
   }
 
-  async function handleCopyResult(label, body) {
+  async function handleCopyResult(label: string, body: string) {
     if (!submittedQuery) {
       return;
     }
