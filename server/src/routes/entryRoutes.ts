@@ -1,14 +1,15 @@
-import { Router } from "express";
-import { createEntryController, searchEntryController } from "../controllers/entryController";
+import { Router } from 'express';
+import { createEntryController, searchEntriesController } from '../controllers/entryController';
+import { requireAuth } from '../middleware/requireAuth';
 
-const router = Router()
+const router = Router();
 
-router.post('/entries', createEntryController)
+router.post('/entries', requireAuth, createEntryController);
 
-router.get("/entries/search", searchEntryController);
+router.get('/entries/search', requireAuth, searchEntriesController);
 
 router.get('/entries', (_req, res) => {
-  res.json({ message: 'Entries route is working. Use POST to create.' });
+   res.json({ message: 'Entries route is working. Use POST to create.' });
 });
 
-export default router
+export default router;

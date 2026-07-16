@@ -1,108 +1,108 @@
-import pool from "../config/db";
+import pool from '../config/db';
 
 type SearchResult = {
-  id: number;
-  keyword: string;
-  text_content: string;
-  created_at: Date;
-  updated_at: Date;
-  matched_alias?: string;
+   id: number;
+   keyword: string;
+   text_content: string;
+   created_at: Date;
+   updated_at: Date;
+   matched_alias?: string;
 };
 
 const cleanAliases = (aliases: string[]) => {
-  return [...new Set(aliases.map((alias) => alias.trim()).filter((alias) => alias.length > 0))];
+   return [...new Set(aliases.map((alias) => alias.trim()).filter((alias) => alias.length > 0))];
 };
 
-export const handleCreateEntry = async (keyword: string, text: string, aliases: string[]) => {
-  const cleanedKeyword = keyword.trim();
-  const cleanedText = text.trim();
-  const cleanedAliases = cleanAliases(aliases);
+export const handleCreateEntry = async (
+   userId: number,
+   keyword: string,
+   text: string,
+   aliases: string[],
+) => {
+   const connection = await pool.getConnection();
 
-  if (!cleanedKeyword) {
-    throw new Error("Keyword is required");
-  }
+   try {
+      await connection.beginTransaction();
 
-  if (!cleanedText) {
-    throw new Error("Text is required");
-  }
-
-  const connection = await pool.getConnection();
-
-  try {
-    await connection.beginTransaction();
-
-    const [entryResult] = await connection.query(
-      `
-      INSERT INTO entries (keyword, text_content)
-      VALUES (?, ?)
+      const [entryResult] = await connection.query(
+         `
+      INSERT INTO entries (
+        user_id,
+        keyword,
+        text_content
+      )
+      VALUES (?, ?, ?)
       `,
-      [cleanedKeyword, cleanedText]
-    );
+         [userId, keyword, text],
+      );
 
-    const entryId = (entryResult as any).insertId;
+      const entryId = (entryResult as any).insertId;
 
-    for (const alias of cleanedAliases) {
-      await connection.query(
-        `
-        INSERT INTO entry_aliases (entry_id, alias)
+      for (const alias of aliases) {
+         await connection.query(
+            `
+        INSERT INTO entry_aliases (
+          entry_id,
+          alias
+        )
         VALUES (?, ?)
         `,
-        [entryId, alias]
-      );
-    }
+            [entryId, alias],
+         );
+      }
 
-    await connection.commit();
+      await connection.commit();
 
-    return {
-      id: entryId,
-      keyword: cleanedKeyword,
-      text: cleanedText,
-      aliases: cleanedAliases,
-    };
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+      return {
+         id: entryId,
+         userId,
+         keyword,
+         text,
+         aliases,
+      };
+   } catch (error) {
+      await connection.rollback();
+      throw error;
+   } finally {
+      connection.release();
+   }
 };
 
-export const searchEntry = async (searchQuery: string) => {
-  const query = searchQuery.trim();
+export const searchEntry = async (userId: number, searchQuery: string) => {
+   const query = searchQuery.trim();
 
-  if (!query) {
-    throw new Error("Search query is required");
-  }
+   if (!query) {
+      throw new Error('Search query is required');
+   }
 
-  // 1. Exact keyword match
-  const [exactKeywordRows] = await pool.query(
-    `
-    SELECT
-      id,
-      keyword,
-      text_content,
-      created_at,
-      updated_at
-    FROM entries
-    WHERE keyword = ?
-    LIMIT 1
-    `,
-    [query]
-  );
+   const [exactKeywordRows] = await pool.query(
+      `
+  SELECT
+    id,
+    keyword,
+    text_content,
+    created_at,
+    updated_at
+  FROM entries
+  WHERE user_id = ?
+    AND keyword = ?
+  LIMIT 1
+  `,
+      [userId, query],
+   );
 
-  const exactKeywordResults = exactKeywordRows as SearchResult[];
+   const exactKeywordResults = exactKeywordRows as SearchResult[];
 
-  if (exactKeywordResults.length > 0) {
-    return {
-      matchType: "exact_keyword",
-      exact: true,
-      result: exactKeywordResults[0],
-    };
-  }
+   if (exactKeywordResults.length > 0) {
+      return {
+         matchType: 'exact_keyword',
+         exact: true,
+         result: exactKeywordResults[0],
+      };
+   }
 
-  // 2. Exact alias match
-  const [exactAliasRows] = await pool.query(
-    `
+   const [exactAliasRows] = await pool.query(
+      `
     SELECT
       e.id,
       e.keyword,
@@ -115,22 +115,21 @@ export const searchEntry = async (searchQuery: string) => {
     WHERE a.alias = ?
     LIMIT 1
     `,
-    [query]
-  );
+      [userId, query],
+   );
 
-  const exactAliasResults = exactAliasRows as SearchResult[];
+   const exactAliasResults = exactAliasRows as SearchResult[];
 
-  if (exactAliasResults.length > 0) {
-    return {
-      matchType: "exact_alias",
-      exact: true,
-      result: exactAliasResults[0],
-    };
-  }
+   if (exactAliasResults.length > 0) {
+      return {
+         matchType: 'exact_alias',
+         exact: true,
+         result: exactAliasResults[0],
+      };
+   }
 
-  // 3. Partial keyword match
-  const [partialKeywordRows] = await pool.query(
-    `
+   const [partialKeywordRows] = await pool.query(
+      `
     SELECT
       id,
       keyword,
@@ -140,22 +139,21 @@ export const searchEntry = async (searchQuery: string) => {
     FROM entries
     WHERE keyword LIKE ?
     `,
-    [`%${query}%`]
-  );
+      [userId, `%${query}%`],
+   );
 
-  const partialKeywordResults = partialKeywordRows as SearchResult[];
+   const partialKeywordResults = partialKeywordRows as SearchResult[];
 
-  if (partialKeywordResults.length > 0) {
-    return {
-      matchType: "partial_keyword",
-      exact: false,
-      results: partialKeywordResults,
-    };
-  }
+   if (partialKeywordResults.length > 0) {
+      return {
+         matchType: 'partial_keyword',
+         exact: false,
+         results: partialKeywordResults,
+      };
+   }
 
-  // 4. Partial alias match
-  const [partialAliasRows] = await pool.query(
-    `
+   const [partialAliasRows] = await pool.query(
+      `
     SELECT
       e.id,
       e.keyword,
@@ -167,23 +165,23 @@ export const searchEntry = async (searchQuery: string) => {
     JOIN entries e ON a.entry_id = e.id
     WHERE a.alias LIKE ?
     `,
-    [`%${query}%`]
-  );
+      [userId, `%${query}%`],
+   );
 
-  const partialAliasResults = partialAliasRows as SearchResult[];
+   const partialAliasResults = partialAliasRows as SearchResult[];
 
-  if (partialAliasResults.length > 0) {
-    return {
-      matchType: "partial_alias",
+   if (partialAliasResults.length > 0) {
+      return {
+         matchType: 'partial_alias',
+         exact: false,
+         results: partialAliasResults,
+      };
+   }
+
+   return {
+      matchType: 'none',
       exact: false,
-      results: partialAliasResults,
-    };
-  }
-
-  return {
-    matchType: "none",
-    exact: false,
-    results: [],
-    message: "No entries found",
-  };
+      results: [],
+      message: 'No entries found',
+   };
 };
