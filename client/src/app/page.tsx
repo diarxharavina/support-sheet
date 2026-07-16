@@ -4,25 +4,22 @@ import type { ChangeEvent, FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import styles from "./page.module.css";
 
-type MockResult = {
-  label: string;
-  body: string;
+type ApiEntry = {
+  id: number;
+  keyword: string;
+  text_content: string;
+  created_at?: string;
+  updated_at?: string;
+  matched_alias?: string;
 };
 
-const MOCK_RESULTS: MockResult[] = [
-  {
-    label: "Mock result 1",
-    body: "Quick placeholder reply preview with a short bit of supporting context.",
-  },
-  {
-    label: "Mock result 2",
-    body: "This is a medium-length mock result that gives a little more room for the layout to breathe. It works well for testing how a reply preview feels when the content is longer than a single sentence but still fairly compact.",
-  },
-  {
-    label: "Mock result 3",
-    body: "This is the longest mock result in the set, meant to test how the interface behaves when a card carries substantially more text. You can use it to check vertical rhythm, hover behavior, copy interactions, and how comfortably the page scrolls once the stack of results extends below the fold. It should feel natural for the cards to continue downward instead of forcing the heading and search bar higher up the screen.",
-  },
-];
+type SearchApiResponse = {
+  matchType: string;
+  exact: boolean;
+  result?: ApiEntry;
+  results?: ApiEntry[];
+  message?: string;
+};
 
 function LiquidGlassFilter() {
   return (
@@ -115,7 +112,14 @@ function CopyIcon() {
 export default function Home() {
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
+  const [results, setResults] = useState<ApiEntry[]>([]);
+  const [matchType, setMatchType] = useState("");
+  const [isExactMatch, setIsExactMatch] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [searchError, setSearchError] = useState("");
   const [showCopyToast, setShowCopyToast] = useState(false);
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const copyToastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -134,13 +138,76 @@ export default function Home() {
 
     if (!nextQuery.trim()) {
       setSubmittedQuery("");
+      setResults([]);
+      setMatchType("");
+      setIsExactMatch(false);
+      setSearchError("");
     }
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
     const trimmedQuery = query.trim();
+
+    if (!trimmedQuery) {
+      setSubmittedQuery("");
+      setResults([]);
+      setMatchType("");
+      setIsExactMatch(false);
+      setSearchError("");
+      return;
+    }
+
     setSubmittedQuery(trimmedQuery);
+    setIsLoading(true);
+    setSearchError("");
+    setResults([]);
+    setMatchType("");
+    setIsExactMatch(false);
+
+    try {
+      const response = await fetch(
+        `http://localhost:3001/api/entries/search?query=${encodeURIComponent(
+          trimmedQuery,
+        )}`,
+      );
+
+      const data: SearchApiResponse = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Search request failed");
+      }
+
+      setMatchType(data.matchType);
+      setIsExactMatch(data.exact);
+
+      if (data.exact && data.result) {
+        setResults([data.result]);
+        return;
+      }
+
+      if (data.results && data.results.length > 0) {
+        setResults(data.results);
+        return;
+      }
+
+      setResults([]);
+    } catch (error) {
+      console.error("Search error:", error);
+
+      if (error instanceof Error) {
+        setSearchError(error.message);
+      } else {
+        setSearchError("Something went wrong while searching.");
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  function focusSearchInput() {
+    searchInputRef.current?.focus();
   }
 
   function triggerCopyToast() {
@@ -156,12 +223,8 @@ export default function Home() {
     }, 1600);
   }
 
-  async function handleCopyResult(label: string, body: string) {
-    if (!submittedQuery) {
-      return;
-    }
-
-    const textToCopy = `${label} for "${submittedQuery}"\n${body}`;
+  async function handleCopyResult(entry: ApiEntry) {
+    const textToCopy = entry.text_content;
 
     try {
       await navigator.clipboard.writeText(textToCopy);
@@ -180,9 +243,33 @@ export default function Home() {
     }
   }
 
+  function getResultLabel(entry: ApiEntry) {
+    if (entry.matched_alias) {
+      return `${entry.keyword} · matched alias: ${entry.matched_alias}`;
+    }
+
+    return entry.keyword;
+  }
+
+  function getResultEyebrow(entry: ApiEntry) {
+    if (isExactMatch) {
+      return `Exact match for "${submittedQuery}"`;
+    }
+
+    if (entry.matched_alias) {
+      return `Partial alias match for "${submittedQuery}"`;
+    }
+
+    return `Partial keyword match for "${submittedQuery}"`;
+  }
+
+  const shouldShowResultSlot =
+    Boolean(submittedQuery) || isLoading || Boolean(searchError);
+
   return (
     <div className={styles.page}>
       <LiquidGlassFilter />
+
       <div
         aria-live="polite"
         className={`${styles.copyToast} ${
@@ -191,15 +278,22 @@ export default function Home() {
       >
         Copied!
       </div>
+
       <main className={styles.main}>
         <section className={styles.hero}>
           <h2 className={styles.title}>What are you replying to?</h2>
+
           <div className={styles.searchMotion}>
-            <form className={styles.searchGlass} onSubmit={handleSubmit}>
+            <form
+              className={styles.searchGlass}
+              onClick={focusSearchInput}
+              onSubmit={handleSubmit}
+            >
               <SearchIcon />
               <input
                 aria-label="Search"
                 className={styles.searchInput}
+                ref={searchInputRef}
                 value={query}
                 onChange={handleChange}
                 placeholder="Search the thread"
@@ -207,31 +301,69 @@ export default function Home() {
               />
             </form>
           </div>
+
           <div
-            aria-hidden={!submittedQuery}
+            aria-hidden={!shouldShowResultSlot}
             className={`${styles.resultSlot} ${
-              submittedQuery ? styles.resultSlotVisible : ""
+              shouldShowResultSlot ? styles.resultSlotVisible : ""
             }`}
           >
             <div className={styles.resultSlotInner}>
-              {MOCK_RESULTS.map((result) => (
-                <button
-                  key={result.label}
-                  aria-label={`Copy ${result.label.toLowerCase()}`}
-                  className={styles.resultCard}
-                  disabled={!submittedQuery}
-                  onClick={() => handleCopyResult(result.label, result.body)}
-                  type="button"
-                >
-                  <span className={styles.resultCopyIconWrap}>
-                    <CopyIcon />
-                  </span>
+              {isLoading && (
+                <button className={styles.resultCard} disabled type="button">
                   <p className={styles.resultEyebrow}>
-                    {result.label} for &quot;{submittedQuery}&quot;
+                    Searching for &quot;{submittedQuery}&quot;
                   </p>
-                  <p className={styles.resultText}>{result.body}</p>
+                  <p className={styles.resultText}>Loading results...</p>
                 </button>
-              ))}
+              )}
+
+              {!isLoading && searchError && (
+                <button className={styles.resultCard} disabled type="button">
+                  <p className={styles.resultEyebrow}>Search failed</p>
+                  <p className={styles.resultText}>{searchError}</p>
+                </button>
+              )}
+
+              {!isLoading &&
+                !searchError &&
+                submittedQuery &&
+                results.length === 0 && (
+                  <button className={styles.resultCard} disabled type="button">
+                    <p className={styles.resultEyebrow}>
+                      No result for &quot;{submittedQuery}&quot;
+                    </p>
+                    <p className={styles.resultText}>
+                      No matching saved reply was found.
+                    </p>
+                  </button>
+                )}
+
+              {!isLoading &&
+                !searchError &&
+                results.map((entry) => (
+                  <button
+                    key={`${entry.id}-${entry.matched_alias || entry.keyword}`}
+                    aria-label={`Copy ${entry.keyword}`}
+                    className={styles.resultCard}
+                    onClick={() => handleCopyResult(entry)}
+                    type="button"
+                  >
+                    <span className={styles.resultCopyIconWrap}>
+                      <CopyIcon />
+                    </span>
+
+                    <p className={styles.resultEyebrow}>
+                      {getResultEyebrow(entry)}
+                    </p>
+
+                    <p className={styles.resultEyebrow}>
+                      {getResultLabel(entry)}
+                    </p>
+
+                    <p className={styles.resultText}>{entry.text_content}</p>
+                  </button>
+                ))}
             </div>
           </div>
         </section>
