@@ -12,6 +12,7 @@ export const registerUserController = async (req: Request, res: Response) => {
          email,
          password,
       });
+
       return res.status(201).json({
          message: 'User registered successfully.',
          user,
@@ -43,10 +44,12 @@ export const loginUserController = async (req: Request, res: Response) => {
          password,
       });
 
+      const isProduction = process.env.NODE_ENV === 'production';
+
       res.cookie('auth_token', token, {
          httpOnly: true,
-         secure: process.env.NODE_ENV === 'production',
-         sameSite: 'lax',
+         secure: isProduction,
+         sameSite: isProduction ? 'none' : 'lax',
          maxAge: 7 * 24 * 60 * 60 * 1000,
       });
 
@@ -106,10 +109,12 @@ export const getCurrentUserController = async (req: AuthenticatedRequest, res: R
 };
 
 export const logoutUserController = (_req: Request, res: Response) => {
+   const isProduction = process.env.NODE_ENV === 'production';
+
    res.clearCookie('auth_token', {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
+      secure: isProduction,
+      sameSite: isProduction ? 'none' : 'lax',
    });
 
    return res.status(200).json({
